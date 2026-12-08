@@ -1,0 +1,29 @@
+[
+  {
+    "request_id": "REQ-DIRTY-001",
+    "raw_text": "\ufeff🍄猴头菇\u200b HERI-01 木屑\u200c接种量 ２０mL/L 冷链 ３.0℃ 需 120 袋",
+    "check_time_utc": "2026-12-06T08:00:00Z",
+    "room_demands": [
+      {"room_id": "ROOM-N1", "requested_bags": 55},
+      {"room_id": "ROOM-N2", "requested_bags": 40},
+      {"room_id": "ROOM-N3", "requested_bags": 25}
+    ]
+  },
+  {
+    "request_id": "REQ-DIRTY-002",
+    "raw_text": "MORC-07 羊肚菌 腐殖土 接种 2.5% 冷链 35.6°F 70袋",
+    "check_time_utc": "2026-12-06T12:30:00+08:00",
+    "room_demands": [
+      {"room_id": "ROOM-M1", "requested_bags": 45},
+      {"room_id": "ROOM-M2", "requested_bags": 25}
+    ]
+  },
+  {
+    "request_id": "REQ-DIRTY-003",
+    "raw_text": "未知野生菌株 WILD-999 木屑 15ml/L 276.15K",
+    "check_time_utc": "2026-12-06T10:00:00Z",
+    "room_demands": [
+      {"room_id": "ROOM-Q9", "requested_bags": 30}
+    ]
+  }
+]

@@ -1,0 +1,20 @@
+{
+  "policy_name": "rare-edible-fungi-sterile-baseline",
+  "version_tag": "v2026.12.01",
+  "max_trichoderma_cfu_ml": 5.0,
+  "max_plate_spots": 0,
+  "require_intact_seal": true,
+  "min_cold_temp_c": 0.5,
+  "max_cold_temp_c": 6.0,
+  "max_excursion_minutes": 45,
+  "calibration_mode": "quantile",
+  "rrf_k": 60,
+  "channel_weights": {
+    "substrate_dense": 0.42,
+    "morphology_sparse": 0.33,
+    "fruiting_yield_hist": 0.25
+  },
+  "softmax_temperature": 1.25,
+  "min_propensity_clip": 0.08,
+  "ood_energy_threshold": -0.35
+}

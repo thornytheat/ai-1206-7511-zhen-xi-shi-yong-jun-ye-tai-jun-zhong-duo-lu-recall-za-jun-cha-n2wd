@@ -1,0 +1,45 @@
+{
+  "k": 3,
+  "cases": [
+    {
+      "query_id": "EVAL-Q1-HERI",
+      "bucket": "HERI-01",
+      "predicted_ids": ["LOT-HERI-261201-A", "LOT-HERI-261201-B", "LOT-GANO-261201-A"],
+      "relevance_map": {
+        "LOT-HERI-261201-A": 3,
+        "LOT-HERI-261201-B": 2
+      }
+    },
+    {
+      "query_id": "EVAL-Q2-MORC",
+      "bucket": "MORC-07",
+      "predicted_ids": ["LOT-GANO-261201-A", "LOT-MORC-261203-A", "LOT-CORD-261202-A"],
+      "relevance_map": {
+        "LOT-MORC-261203-A": 3
+      }
+    },
+    {
+      "query_id": "EVAL-Q3-EMPTY-REL",
+      "bucket": "EMPTY-REL",
+      "predicted_ids": ["LOT-HERI-261201-A", "LOT-CORD-261202-A"],
+      "relevance_map": {}
+    },
+    {
+      "query_id": "EVAL-Q4-EMPTY-PRED",
+      "bucket": "EMPTY-PRED",
+      "predicted_ids": [],
+      "relevance_map": {
+        "LOT-CORD-261202-A": 2
+      }
+    },
+    {
+      "query_id": "EVAL-Q5-ALL-NEG",
+      "bucket": "ALL-NEGATIVE",
+      "predicted_ids": ["LOT-HERI-261125-TRICH", "LOT-MORC-261202-HOT"],
+      "relevance_map": {
+        "LOT-HERI-261125-TRICH": 0,
+        "LOT-MORC-261202-HOT": -1
+      }
+    }
+  ]
+}
