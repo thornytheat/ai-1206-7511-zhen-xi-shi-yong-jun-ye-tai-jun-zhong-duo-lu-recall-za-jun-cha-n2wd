@@ -23,14 +23,27 @@
 - `src/mycelium_spawn_recall/sterile_rule_registry/`：SQLite WAL 乐观锁无菌规则版本库与缓存失效广播
 - `src/mycelium_spawn_recall/spawn_trace_ledger/`：SHA-256 哈希链派发/禁售审计台账与原子导出
 - `src/mycelium_spawn_recall/mycelium_recall_eval/`：空集/全负分桶安全的离线 Recall@k、NDCG@k 与 MRR 评测探针
+- `src/mycelium_spawn_recall/monthly_report/`：基于台账冻结精排顺序的菌种调拨月报——复核幂等补录、菌株补齐度发布闸门、原编号不可变报告版本、迟到复核追入新版、固定派发队列跨版/跨期对比与并发去重
 - `configs/`：默认无菌拦截规则与液态菌种批次种子数据
-- `sample_data/`：含 BOM、零宽字符、跨时区、绿霉超标与脏字段的混合测试样例
+- `sample_data/`：含 BOM、零宽字符、跨时区、绿霉超标与脏字段的混合测试样例，以及猴头菇/羊肚菌两批复核的月报验收夹具
 
 ## 快速运行
 
 ```bash
 # 运行全部单元测试
 PYTHONPATH=src python3 -m unittest discover -s tests -v
+
+# 月报验收：猴头菇、羊肚菌派发单各一张，分两批补复核，打印各版样本与得分
+python3 scripts/acceptance_monthly_report.py
+# （产物落在 tmp/monthly_acceptance/：两版报告 JSON、队列对比、台账导出、acceptance_result.json）
+
+# 月报 CLI 单步操作（数据库用全局 --db-path 指定，需放在 monthly 子命令之前）
+PYTHONPATH=src python3 -m mycelium_spawn_recall.cli --db-path tmp/monthly.sqlite monthly acceptance
+PYTHONPATH=src python3 -m mycelium_spawn_recall.cli monthly review --input sample_data/monthly_reviews_acceptance.json
+PYTHONPATH=src python3 -m mycelium_spawn_recall.cli monthly publish --period 2026-12 --k 3 --cohort COHORT-ACCEPT-202612
+PYTHONPATH=src python3 -m mycelium_spawn_recall.cli monthly show --report-no MR-202612-001
+PYTHONPATH=src python3 -m mycelium_spawn_recall.cli monthly reproduce --report-no MR-202612-001
+PYTHONPATH=src python3 -m mycelium_spawn_recall.cli monthly compare --a MR-202612-001 --b MR-202612-002 --cohort COHORT-ACCEPT-202612
 
 # 运行 CLI 演示与各子命令
 PYTHONPATH=src python3 -m mycelium_spawn_recall.cli demo
@@ -53,3 +66,17 @@ PYTHONPATH=src python3 -m mycelium_spawn_recall.server
 - `GET /api/rules/active` / `POST /api/rules/publish` / `POST /api/rules/rollback`：规则查询、乐观锁发版与回滚
 - `GET /api/ledger/entries` / `GET /api/ledger/verify` / `POST /api/ledger/export`：台账查询、哈希链验真与原子 JSON 导出
 - `POST /api/eval/run`：运行离线检索评测切片
+- `POST /api/monthly/reviews` / `GET /api/monthly/reviews`：复核记录幂等补录（同 `review_id` 并发重试只生效一次，内容冲突返回 409）与查询
+- `POST /api/monthly/reports/publish` / `GET /api/monthly/reports` / `GET /api/monthly/reports/{report_no}` / `POST /api/monthly/reports/{report_no}/reproduce`：月报版本发布、按原编号取冻结快照与重算复现
+- `POST /api/monthly/cohorts` / `GET /api/monthly/cohorts` / `GET /api/monthly/cohorts/{cohort_id}`：固定派发单队列定义与查询
+- `POST /api/monthly/compare`：两份月报版本在同一组派发单队列上的逐单对齐与队列聚合对比
+
+## 菌种调拨月报契约（`monthly_report`）
+
+- **精排顺序入台账**：每次 `POST /api/recall/dispatch` 的哈希链事件 `SPAWN_DISPATCH_AND_GATE` 载荷新增 `fine_ranking`（按融合名次的 `lot_id`/`rrf_score`）与 `ranking_rule`（发单时的 `version_seq`、`config_hash`、`calibration_mode`、`rrf_k`）及 UTC `period`。月报只用这份快照构造 `EvalQueryCase.predicted_ids`；规则换版后用新规则重算旧单得到的顺序即使不同，也不会改写旧单月报。
+- **复核幂等**：复核以客户端 `review_id` 为主键落 `dispatch_reviews` 表并追加一条 `REVIEW_SUPPLEMENT_RECORDED` 台账事件；并发/重试同一份复核仅首条生效，其余返回 `duplicate=true`；同号不同内容返回 409。同一派发单的多份复核按到达顺序合并，同批号成绩以最新复核为准（迟到复核可修订）。
+- **部分菌株发布闸门**：按 `YYYY-MM` 期内派发单分组到菌株（bucket = strain_code）。某菌株的全部派发单都有复核才判 `READY` 并纳入本期发布；`PARTIAL`/`MISSING` 菌株进入 `withheld_strains` 并写明原因，其成绩不进发布版。评测仍复用 `mycelium_recall_eval` 的空集/全负安全口径。
+- **编号即版本、原号可复现**：每次发布分配 `MR-YYYYMM-NNN`（期内单调 edition），完整快照（纳入样本、冻结顺序、合并后 relevance、逐例诊断、桶/总指标、内容哈希）落 `monthly_report_snapshots` 并追加 `MONTHLY_REPORT_PUBLISHED` 台账事件。已发布版本不可变；`GET /api/monthly/reports/{report_no}` 凭原编号取回同一快照，`reproduce` 用快照内嵌用例重跑评测并比对指标。迟到复核触发的再发布产生新编号新版本，旧编号版本原样可查。
+- **跨期/跨版同一组派发单**：对比必须带 `cohort_id`（或显式 `dispatch_ids`），队列是一组经台账校验的固定派发单；对比两侧都只在该 ID 集合上聚合评测，缺失样本逐单对齐为 `NOT_INCLUDED`，绝不静默换样。`compare_periods` 可按两个月份的最新版本做跨期对比。
+
+验收脚本 `scripts/acceptance_monthly_report.py` 用 `sample_data/monthly_reviews_acceptance.json` 走完整链路：两张派发单（猴头菇 `DISP-HERI-202612-01`、羊肚菌 `DISP-MORC-202612-01`）→ 规则 v2 换版并重算对比 → 8 线程并发提交猴头菇复核（仅生效 1 次）→ 发布 `MR-202612-001`（仅 HERI-01：Recall@3=1.0、NDCG@3≈0.665315、MRR=0.5）→ 第二批迟到羊肚菌复核 + 重复重试 → 发布 `MR-202612-002`（HERI 同分 + MORC-07 1.0/1.0/1.0，总 NDCG≈0.832658、MRR=0.75）→ 原号复现与固定队列对比，12 项检查全部通过。

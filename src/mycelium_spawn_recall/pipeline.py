@@ -12,6 +12,7 @@ from mycelium_spawn_recall.bag_quota_balancer import (
     GrowRoomDemand,
     HamiltonBagQuotaBalancer,
 )
+from mycelium_spawn_recall.monthly_report import MonthlyReportService, period_of_iso
 from mycelium_spawn_recall.mycelium_ips_scorer import (
     MyceliumPropensityScorer,
     ScorerCandidateInput,
@@ -89,6 +90,11 @@ class MyceliumDispatchPipeline:
         )
         self.balancer = HamiltonBagQuotaBalancer()
         self.evaluator = MyceliumRecallEvaluator()
+        self.monthly_reports = MonthlyReportService(
+            store=self.store,
+            ledger=self.ledger,
+            evaluator=self.evaluator,
+        )
 
     def close(self) -> None:
         self.store.close()
@@ -114,7 +120,9 @@ class MyceliumDispatchPipeline:
         strict_overlap: bool = False,
     ) -> dict[str, Any]:
         eval_ts = check_time_utc or datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        period_utc = period_of_iso(eval_ts)
         parsed = self.parser.parse(raw_text=raw_text, request_id=request_id)
+        active_rev = self.registry.get_active_revision()
         retriever = self.build_retriever()
         recall_report = retriever.recall(parsed, channel_multipliers=channel_multipliers)
 
@@ -161,12 +169,34 @@ class MyceliumDispatchPipeline:
         else:
             quota_report = self.balancer.allocate(demands, scorer_report.scored_lots)
 
-        active_rev = self.registry.get_active_revision()
+        # Freeze the exact fine-ranking order produced under the active rule revision.
+        # Monthly report recomputation always reads this snapshot; a later rule
+        # version must never rewrite the order of an already dispatched order.
+        fine_ranking = [
+            {
+                "rank": candidate.fused_rank,
+                "lot_id": candidate.lot.lot_id,
+                "strain_code": candidate.lot.strain_code,
+                "strain_name": candidate.lot.strain_name,
+                "rrf_score": candidate.rrf_score,
+                "raw_logit_estimate": candidate.raw_logit_estimate,
+            }
+            for candidate in recall_report.candidates
+        ]
         ledger_entry = self.ledger.append_event(
             event_kind="SPAWN_DISPATCH_AND_GATE",
             request_id=parsed.request_id,
             payload={
                 "strain_code": parsed.strain_code,
+                "check_time_utc": eval_ts,
+                "period": period_utc,
+                "fine_ranking": fine_ranking,
+                "ranking_rule": {
+                    "version_seq": active_rev.version_seq,
+                    "config_hash": active_rev.config_hash,
+                    "calibration_mode": recall_report.calibration_mode,
+                    "rrf_k": recall_report.rrf_k,
+                },
                 "allowed_lot_ids": list(gate_summary.allowed_lot_ids),
                 "blocked_lot_ids": list(gate_summary.blocked_lot_ids),
                 "ood_rejected": scorer_report.diagnostics.ood_rejected,

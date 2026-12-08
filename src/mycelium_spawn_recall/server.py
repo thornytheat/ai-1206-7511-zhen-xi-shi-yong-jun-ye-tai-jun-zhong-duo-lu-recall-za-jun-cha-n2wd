@@ -10,6 +10,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from mycelium_spawn_recall.bag_quota_balancer import QuotaAllocationError
+from mycelium_spawn_recall.monthly_report import MonthlyReportError
 from mycelium_spawn_recall.mycelium_ips_scorer import ScorerCandidateInput
 from mycelium_spawn_recall.pipeline import MyceliumDispatchPipeline
 from mycelium_spawn_recall.spawn_req_parser import SpawnRequestError
@@ -35,6 +36,16 @@ ROUTE_CATALOG = (
     {"method": "GET", "path": "/api/ledger/verify", "summary": "Verify SHA-256 ledger hash chain"},
     {"method": "POST", "path": "/api/ledger/export", "summary": "Atomic temp-file fsync + os.replace JSON export"},
     {"method": "POST", "path": "/api/eval/run", "summary": "Run offline Recall@k, NDCG@k, and MRR evaluation"},
+    {"method": "POST", "path": "/api/monthly/reviews", "summary": "Idempotent review supplement (same review_id applies once)"},
+    {"method": "GET", "path": "/api/monthly/reviews", "summary": "List review records (optional dispatch_id/period query)"},
+    {"method": "POST", "path": "/api/monthly/reports/publish", "summary": "Publish next immutable monthly report edition for a period"},
+    {"method": "GET", "path": "/api/monthly/reports", "summary": "List monthly report editions (optional period query)"},
+    {"method": "GET", "path": "/api/monthly/reports/{report_no}", "summary": "Fetch frozen published report by original number"},
+    {"method": "POST", "path": "/api/monthly/reports/{report_no}/reproduce", "summary": "Re-run evaluator over embedded frozen cases"},
+    {"method": "POST", "path": "/api/monthly/cohorts", "summary": "Define a pinned dispatch-order comparison cohort"},
+    {"method": "GET", "path": "/api/monthly/cohorts", "summary": "List pinned cohorts"},
+    {"method": "GET", "path": "/api/monthly/cohorts/{cohort_id}", "summary": "Show one pinned cohort"},
+    {"method": "POST", "path": "/api/monthly/compare", "summary": "Compare two report editions over the same pinned dispatch cohort"},
 )
 
 
@@ -131,6 +142,45 @@ class MyceliumRequestHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, ver.to_dict())
             return
 
+        try:
+            if path == "/api/monthly/reviews":
+                qs = parse_qs(parsed_url.query)
+                reviews = pipe.monthly_reports.list_reviews(
+                    dispatch_id=qs.get("dispatch_id", [None])[0],
+                    period=qs.get("period", [None])[0],
+                )
+                self._send_json(HTTPStatus.OK, {"count": len(reviews), "reviews": [r.to_dict() for r in reviews]})
+                return
+
+            if path == "/api/monthly/reports":
+                qs = parse_qs(parsed_url.query)
+                period = qs.get("period", [None])[0]
+                reports = pipe.monthly_reports.list_reports(period=period)
+                self._send_json(HTTPStatus.OK, {"count": len(reports), "reports": reports})
+                return
+
+            if path.startswith("/api/monthly/reports/") and path.endswith("/reproduce"):
+                report_no = path[len("/api/monthly/reports/") : -len("/reproduce")]
+                self._send_json(HTTPStatus.OK, pipe.monthly_reports.reproduce_report(report_no))
+                return
+
+            if path.startswith("/api/monthly/reports/"):
+                report_no = path[len("/api/monthly/reports/") :]
+                self._send_json(HTTPStatus.OK, pipe.monthly_reports.get_report(report_no))
+                return
+
+            if path == "/api/monthly/cohorts":
+                self._send_json(HTTPStatus.OK, {"cohorts": pipe.monthly_reports.list_cohorts()})
+                return
+
+            if path.startswith("/api/monthly/cohorts/"):
+                cohort_id = path[len("/api/monthly/cohorts/") :]
+                self._send_json(HTTPStatus.OK, pipe.monthly_reports.get_cohort(cohort_id).to_dict())
+                return
+        except MonthlyReportError as exc:
+            self._send_json(exc.http_status, exc.to_dict())
+            return
+
         self._send_json(HTTPStatus.NOT_FOUND, {"error_code": "NOT_FOUND", "path": path})
 
     def do_POST(self) -> None:
@@ -219,7 +269,55 @@ class MyceliumRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.OK, pipe.run_eval_probe(body))
                 return
 
+            if path == "/api/monthly/reviews":
+                result = pipe.monthly_reports.record_review(body)
+                self._send_json(HTTPStatus.OK, result.to_dict())
+                return
+
+            if path == "/api/monthly/reports/publish":
+                if "period" not in body:
+                    raise ValueError("period is required (YYYY-MM)")
+                report = pipe.monthly_reports.publish_monthly_report(
+                    period=str(body["period"]),
+                    k=int(body.get("k", 3)),
+                    published_by=str(body.get("published_by", "http-operator")),
+                    dispatch_ids=body.get("dispatch_ids"),
+                    cohort_id=body.get("cohort_id"),
+                    note=str(body.get("note", "")),
+                )
+                self._send_json(HTTPStatus.OK, report)
+                return
+
+            if path.startswith("/api/monthly/reports/") and path.endswith("/reproduce"):
+                report_no = path[len("/api/monthly/reports/") : -len("/reproduce")]
+                self._send_json(HTTPStatus.OK, pipe.monthly_reports.reproduce_report(report_no))
+                return
+
+            if path == "/api/monthly/cohorts":
+                cohort = pipe.monthly_reports.define_cohort(
+                    cohort_id=str(body["cohort_id"]),
+                    dispatch_ids=list(body.get("dispatch_ids", [])),
+                    label=str(body.get("label", "")),
+                    note=str(body.get("note", "")),
+                )
+                self._send_json(HTTPStatus.OK, cohort.to_dict())
+                return
+
+            if path == "/api/monthly/compare":
+                if "report_no_a" not in body or "report_no_b" not in body:
+                    raise ValueError("report_no_a and report_no_b are required")
+                comparison = pipe.monthly_reports.compare_reports(
+                    report_no_a=str(body["report_no_a"]),
+                    report_no_b=str(body["report_no_b"]),
+                    cohort_id=body.get("cohort_id"),
+                    dispatch_ids=body.get("dispatch_ids"),
+                )
+                self._send_json(HTTPStatus.OK, comparison)
+                return
+
             self._send_json(HTTPStatus.NOT_FOUND, {"error_code": "NOT_FOUND", "path": path})
+        except MonthlyReportError as exc:
+            self._send_json(exc.http_status, exc.to_dict())
         except StaleVersionConflictError as exc:
             self._send_json(HTTPStatus.CONFLICT, exc.to_dict())
         except (

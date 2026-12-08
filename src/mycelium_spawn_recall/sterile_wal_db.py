@@ -49,6 +49,52 @@ SCHEMA_DDL = (
     CREATE INDEX IF NOT EXISTS idx_audit_chain_req
     ON spawn_audit_chain (request_id, seq_no)
     """,
+    """
+    CREATE TABLE IF NOT EXISTS dispatch_reviews (
+        review_id TEXT PRIMARY KEY,
+        dispatch_id TEXT NOT NULL,
+        period TEXT NOT NULL,
+        batch_id TEXT NOT NULL DEFAULT '',
+        reviewer TEXT NOT NULL DEFAULT '',
+        reviewed_at_utc TEXT NOT NULL,
+        items_json TEXT NOT NULL,
+        content_hash TEXT NOT NULL,
+        received_at_utc TEXT NOT NULL,
+        ledger_seq_no INTEGER
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_dispatch_reviews_dispatch
+    ON dispatch_reviews (dispatch_id)
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_dispatch_reviews_period
+    ON dispatch_reviews (period)
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS monthly_report_snapshots (
+        report_no TEXT PRIMARY KEY,
+        period TEXT NOT NULL,
+        edition INTEGER NOT NULL,
+        report_kind TEXT NOT NULL DEFAULT 'MONTHLY',
+        status TEXT NOT NULL DEFAULT 'PUBLISHED',
+        content_hash TEXT NOT NULL,
+        snapshot_json TEXT NOT NULL,
+        created_at_utc TEXT NOT NULL,
+        published_by TEXT NOT NULL DEFAULT 'operator',
+        ledger_seq_no INTEGER,
+        UNIQUE (period, edition)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS report_cohorts (
+        cohort_id TEXT PRIMARY KEY,
+        label TEXT NOT NULL DEFAULT '',
+        dispatch_ids_json TEXT NOT NULL,
+        created_at_utc TEXT NOT NULL,
+        note TEXT NOT NULL DEFAULT ''
+    )
+    """,
 )
 
 

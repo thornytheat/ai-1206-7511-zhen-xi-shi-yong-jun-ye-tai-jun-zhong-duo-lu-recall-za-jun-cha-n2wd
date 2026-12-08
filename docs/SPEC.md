@@ -37,3 +37,11 @@
 - **乐观锁**：`publish` / `rollback` 在 `BEGIN IMMEDIATE` 内校验 `expected_version == active_version_seq`；不匹配时回滚事务并抛出 `StaleVersionConflictError`（HTTP 409）。
 - **缓存失效**：每次状态变更计算新 `config_hash`（SHA-256），同步调用门控、打分与台账模块的 `invalidate_cache(new_config_hash)`。
 - **哈希链**：台账第 `n` 条记录的 `prev_hash` 必须等于第 `n - 1` 条记录的 `entry_hash`（首条为 64 个 `'0'`），`entry_hash` 由 `seq_no`、`event_type`、`config_hash`、`payload_json`、`created_at_utc`、`prev_hash` 规范序列化后取 SHA-256 得到。
+
+## 7. 菌种调拨月报契约 (`monthly_report`)
+
+- **精排顺序冻结**：`SPAWN_DISPATCH_AND_GATE` 台账事件载荷必须包含 `fine_ranking`（按融合名次升序的 `{rank, lot_id, strain_code, strain_name, rrf_score, raw_logit_estimate}`）、`ranking_rule`（发单时 `version_seq`、`config_hash`、`calibration_mode`、`rrf_k`）、`check_time_utc` 与 UTC `period`（`YYYY-MM`）。月报构造 `EvalQueryCase.predicted_ids` 时只允许读取该快照，禁止用当前规则重新召回排序。
+- **复核幂等**：复核记录以 `review_id` 为幂等键写入 `dispatch_reviews`（主键）。并发或重试提交同一 `review_id`：内容哈希一致时仅首条插入并追加一条 `REVIEW_SUPPLEMENT_RECORDED` 台账事件，其余返回 `applied=false, duplicate=true`；内容哈希不一致抛出 `ReviewIdempotencyConflictError`（HTTP 409）。同一 `dispatch_id` 多份复核按 `rowid`（到达）顺序合并 `relevance_map`，同一 `lot_id` 以最新复核成绩为准。
+- **菌株发布闸门**：期内派发单按 `strain_code` 分桶。菌株下全部派发单均存在至少一份含非空 `items` 的复核时 readiness=`READY`（可发布）；部分覆盖为 `PARTIAL`，无复核为 `MISSING`。发布版 `published_strains` 仅含 `READY` 菌株，其余进入 `withheld_strains`（含 `reason` 与覆盖计数）；无任何 `READY` 菌株时 `publish` 抛出 `NO_PUBLISHABLE_STRAIN`（HTTP 422），不产生空月报。
+- **报告编号与不可变版本**：报告号 `MR-YYYYMM-NNN`，`NNN` 为该期 `edition`（从 001 单调递增，`(period, edition)` 唯一）。快照（`cases` 冻结输入、逐例诊断、桶与总指标、菌株分区、发布/扣发清单、队列引用）以规范 JSON 存储于 `monthly_report_snapshots` 并带 `content_hash`（对除 `content_hash`、`ledger_seq_no` 外的主体取 SHA-256），同时追加 `MONTHLY_REPORT_PUBLISHED` 台账事件。已发布报告只能按原编号 `GET` 取回；`reproduce` 必须用快照内嵌 `cases` 经 `MyceliumRecallEvaluator` 重算并与存储 `metrics` 完全一致。迟到复核触发的再发布生成新编号新版本，旧编号快照与得分保持不变。
+- **固定队列对比**：`compare_reports` / `compare_periods` 必须接收 `cohort_id`（`report_cohorts` 中经台账校验的有序派发单集合）或显式 `dispatch_ids`；两侧对齐与队列聚合都只使用这同一组派发单 ID。某版本未纳入的派发单在对齐表中标记 `NOT_INCLUDED` 并给出扣发原因，不得用其他派发单替代；返回 `membership_consistent` 与逐单 `metric_delta`。

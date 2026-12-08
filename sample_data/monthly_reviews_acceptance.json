@@ -1,0 +1,85 @@
+{
+  "scenario_id": "acceptance-heri-morc-monthly-202612",
+  "description": "猴头菇/羊肚菌派发单各一张；规则换版后以台账冻结精排出月报；分两批补复核，验证各版纳入样本与得分、幂等与固定队列对比。",
+  "period": "2026-12",
+  "k": 3,
+  "dispatches": [
+    {
+      "request_id": "DISP-HERI-202612-01",
+      "raw_text": "﻿猴头菇 HERI-01 木屑 接种量 20mL/L 冷链 3.0°C 120袋",
+      "raw_text_note": "leading U+FEFF BOM is encoded literally in this JSON string",
+      "check_time_utc": "2026-12-06T08:00:00Z",
+      "expect_strain": "HERI-01"
+    },
+    {
+      "request_id": "DISP-MORC-202612-01",
+      "raw_text": "羊肚菌 MORC-07 腐殖土 麦粒 木屑 接种量 26mL/L 冷链 2.2°C 50袋",
+      "check_time_utc": "2026-12-06T08:30:00Z",
+      "expect_strain": "MORC-07"
+    }
+  ],
+  "rule_revision": {
+    "expected_version": 1,
+    "authored_by": "rule-owner",
+    "change_note": "验收规则换版：提高历史出菇先验权重并调整 RRF k，重算旧单顺序应与台账冻结顺序不同",
+    "policy_patch": {
+      "version_tag": "v2026.12.08-yield-prior",
+      "calibration_mode": "quantile",
+      "rrf_k": 20,
+      "channel_weights": {
+        "substrate_dense": 0.2,
+        "morphology_sparse": 0.2,
+        "fruiting_yield_hist": 0.6
+      }
+    }
+  },
+  "cohort": {
+    "cohort_id": "COHORT-ACCEPT-202612",
+    "label": "验收固定派发队列：猴头菇一张 + 羊肚菌一张",
+    "note": "跨版/跨期对比只使用这同一组派发单",
+    "dispatch_ids": ["DISP-HERI-202612-01", "DISP-MORC-202612-01"]
+  },
+  "concurrent_retries": 8,
+  "batches": [
+    {
+      "batch_id": "BATCH-202612-01-HERI",
+      "description": "第一次补复核：仅猴头菇单先补齐（并发重试同一份复核）",
+      "reviews": [
+        {
+          "review_id": "REV-ACCEPT-202612-B1-HERI",
+          "dispatch_id": "DISP-HERI-202612-01",
+          "batch_id": "BATCH-202612-01-HERI",
+          "reviewer": "qa-王复核",
+          "reviewed_at_utc": "2026-12-07T02:00:00Z",
+          "items": [
+            {"lot_id": "LOT-HERI-261201-A", "relevance": 3, "verdict": "GOOD_FRUIT", "note": "出菇整齐，历史转化率94.5%"},
+            {"lot_id": "LOT-HERI-261201-B", "relevance": 2, "verdict": "ACCEPTABLE", "note": "CFU 1.2 合规，可调拨"},
+            {"lot_id": "LOT-HERI-261125-TRICH", "relevance": -1, "verdict": "TRICHODERMA_REJECTED", "note": "绿霉18.4 CFU超标，禁售拦截正确"},
+            {"lot_id": "LOT-GRIF-261201-EXP", "relevance": 0, "verdict": "WINDOW_EXPIRED", "note": "有效期至2026-12-05，核验时已过期"},
+            {"lot_id": "LOT-GANO-261201-A", "relevance": 0, "verdict": "OTHER_STRAIN", "note": "赤灵芝，非本单目标菌株"},
+            {"lot_id": "LOT-MORC-261203-A", "relevance": 0, "verdict": "OTHER_STRAIN", "note": "羊肚菌，非本单目标菌株"}
+          ]
+        }
+      ]
+    },
+    {
+      "batch_id": "BATCH-202612-02-MORC",
+      "description": "第二次补复核：迟到的羊肚菌复核赶上本期对比（含顺序重复重试）",
+      "reviews": [
+        {
+          "review_id": "REV-ACCEPT-202612-B2-MORC",
+          "dispatch_id": "DISP-MORC-202612-01",
+          "batch_id": "BATCH-202612-02-MORC",
+          "reviewer": "qa-李复核",
+          "reviewed_at_utc": "2026-12-08T01:00:00Z",
+          "items": [
+            {"lot_id": "LOT-MORC-261203-A", "relevance": 3, "verdict": "GOOD_FRUIT", "note": "原基分化强，转化率92.3%"},
+            {"lot_id": "LOT-MORC-261202-HOT", "relevance": -1, "verdict": "COLD_CHAIN_EXCURSION_BLOCKED", "note": "峰温9.8°C、超温75分钟，拦截正确"},
+            {"lot_id": "LOT-GRIF-261201-EXP", "relevance": 0, "verdict": "WINDOW_EXPIRED", "note": "灰树花窗口已过"},
+            {"lot_id": "LOT-HERI-261201-A", "relevance": 0, "verdict": "OTHER_STRAIN", "note": "猴头菇批号，非本单目标"}
+          ]
+        }
+      ]
+    }
+  ]
+}
